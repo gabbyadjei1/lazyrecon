@@ -15,6 +15,10 @@ To exclude particular subdomains:
 
 `./lazyrecon.sh -d domain.com -e excluded.domain.com,other.domain.com`
 
+Each entry excludes exactly that host. To exclude everything below a host as well, add a quoted wildcard:
+
+`./lazyrecon.sh -d domain.com -e 'excluded.domain.com,*.excluded.domain.com'`
+
 # About
 
 LazyRecon is a script written in Bash, it is intended to automate some tedious tasks of reconnaissance and information gathering.
@@ -57,8 +61,64 @@ This tool allows you to gather some information that should help you identify wh
 
 
 # Installation & Requirements
-- Download the install script from https://github.com/nahamsec/bbht.
-- Go version 1.10 or later.
+LazyRecon runs on macOS and Linux. It expects the tools below in `~/tools` or on your `PATH`. The old [bbht](https://github.com/nahamsec/bbht) install script is out of date, so install them as follows.
+
+**1. System packages**
+
+macOS, with [Homebrew](https://brew.sh):
+
+```
+brew install go jq nmap python@3.13
+brew install --cask google-chrome
+```
+
+Debian or Ubuntu (also install Chrome or Chromium, and Go 1.26 or later from https://go.dev/dl/):
+
+```
+sudo apt-get install -y git build-essential jq nmap dnsutils python3 python3-venv
+```
+
+**2. Go tools**
+
+```
+go install github.com/sensepost/gowitness@latest
+go install github.com/tomnomnom/httprobe@latest
+go install github.com/tomnomnom/unfurl@latest
+go install github.com/tomnomnom/waybackurls@latest
+echo 'export PATH="$HOME/go/bin:$PATH"' >> ~/.bash_profile
+```
+
+**3. Tools in `~/tools`**
+
+```
+mkdir -p ~/tools && cd ~/tools
+git clone https://github.com/maurosoria/dirsearch.git
+git clone https://github.com/aboul3la/Sublist3r.git
+git clone https://github.com/blechschmidt/massdns.git
+git clone --depth 1 https://github.com/danielmiessler/SecLists.git
+```
+
+Build massdns with `make -C massdns` on Linux, or `make -C massdns nolinux` on macOS.
+
+Remove wordlist entries that are not valid host names:
+
+```
+cd ~/tools/SecLists/Discovery/DNS
+LC_ALL=C grep -E '^[A-Za-z0-9_-][A-Za-z0-9._-]*$' dns-Jhaddix.txt > clean-jhaddix-dns.txt
+```
+
+**4. Python packages**
+
+dirsearch needs Python 3.11 or later, and Sublist3r is reported to crash on 3.14, so use 3.11 to 3.13. If Sublist3r fails, LazyRecon carries on with its other sources.
+
+```
+cd ~/tools
+python3.13 -m venv venv
+source venv/bin/activate
+pip install -r dirsearch/requirements.txt -r Sublist3r/requirements.txt
+```
+
+Use your own version in place of `python3.13` if it differs. Run `source ~/tools/venv/bin/activate` in each new terminal before starting LazyRecon.
 
 ### System Requirements
 - Recommended to run on vps with 1VCPU and 2GB ram.
