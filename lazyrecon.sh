@@ -79,13 +79,13 @@ cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | unfurl --uni
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.js(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jsurls.txt
 [ -s ./$domain/$foldername/wayback-data/jsurls.txt ] && echo "JS Urls saved to /$domain/$foldername/wayback-data/jsurls.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.php(\?|$) | sort -u " > ./$domain/$foldername/wayback-data/phpurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.php(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/phpurls.txt
 [ -s ./$domain/$foldername/wayback-data/phpurls.txt ] && echo "PHP Urls saved to /$domain/$foldername/wayback-data/phpurls.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.aspx(\?|$) | sort -u " > ./$domain/$foldername/wayback-data/aspxurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.aspx(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/aspxurls.txt
 [ -s ./$domain/$foldername/wayback-data/aspxurls.txt ] && echo "ASP Urls saved to /$domain/$foldername/wayback-data/aspxurls.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.jsp(\?|$) | sort -u " > ./$domain/$foldername/wayback-data/jspurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.jsp(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jspurls.txt
 [ -s ./$domain/$foldername/wayback-data/jspurls.txt ] && echo "JSP Urls saved to /$domain/$foldername/wayback-data/jspurls.txt"
 }
 
@@ -99,11 +99,8 @@ cleanup(){
 hostalive(){
 echo "Probing for live hosts..."
 cat ./$domain/$foldername/alldomains.txt | sort -u | httprobe -c 50 -t 3000 >> ./$domain/$foldername/responsive.txt
-cat ./$domain/$foldername/responsive.txt | sed 's/\http\:\/\///g' |  sed 's/\https\:\/\///g' | sort -u | while read line; do
-probeurl=$(cat ./$domain/$foldername/responsive.txt | sort -u | grep -m 1 $line)
-echo "$probeurl" >> ./$domain/$foldername/urllist.txt
-done
-echo "$(cat ./$domain/$foldername/urllist.txt | sort -u)" > ./$domain/$foldername/urllist.txt
+# keep one url per host (http sorts before https)
+sort -u ./$domain/$foldername/responsive.txt | awk -F/ '!seen[$3]++' > ./$domain/$foldername/urllist.txt
 echo  "${yellow}Total of $(wc -l ./$domain/$foldername/urllist.txt | awk '{print $1}') live subdomains were found${reset}"
 }
 
@@ -113,18 +110,20 @@ recon(){
   echo "Listing subdomains using sublister..."
   python ~/tools/Sublist3r/sublist3r.py -d $domain -t 10 -v -o ./$domain/$foldername/$domain.txt > /dev/null
   echo "Checking certspotter..."
-  curl -s https://certspotter.com/api/v0/certs\?domain\=$domain | jq '.[].dns_names[]' | sed 's/\"//g' | sed 's/\*\.//g' | sort -u | grep $domain >> ./$domain/$foldername/$domain.txt
+  curl -s "https://api.certspotter.com/v1/issuances?domain=$domain&include_subdomains=true&expand=dns_names" | jq '.[].dns_names[]' | sed 's/\"//g' | sed 's/\*\.//g' | sort -u | grep $domain >> ./$domain/$foldername/$domain.txt
   nsrecords $domain
   excludedomains
   echo "Starting discovery..."
   discovery $domain
-  cat ./$domain/$foldername/$domain.txt | sort -u > ./$domain/$foldername/$domain.txt
+  sort -u -o ./$domain/$foldername/$domain.txt ./$domain/$foldername/$domain.txt
 
 }
 
 excludedomains(){
   # from @incredincomp with love <3
-  echo "Excluding domains (if you set them with -e)..."
+  # an empty pattern file line matches everything, so do nothing unless -e was used
+  [ ${#excluded[@]} -eq 0 ] && return
+  echo "Excluding domains set with -e..."
   IFS=$'\n'
   # prints the $excluded array to excluded.txt with newlines 
   printf "%s\n" "${excluded[*]}" > ./$domain/$foldername/excluded.txt
@@ -140,7 +139,8 @@ excludedomains(){
 dirsearcher(){
 
 echo "Starting dirsearch..."
-cat ./$domain/$foldername/urllist.txt | xargs -P$subdomainThreads -I % sh -c "python3 ~/tools/dirsearch/dirsearch.py -e php,asp,aspx,jsp,html,zip,jar -w $dirsearchWordlist -t $dirsearchThreads -u % | grep Target && tput sgr0 && ./lazyrecon.sh -r $domain -r $foldername -r %"
+# values are passed as arguments, never pasted into the sh -c string
+cat ./$domain/$foldername/urllist.txt | xargs -P$subdomainThreads -I % sh -c 'python3 ~/tools/dirsearch/dirsearch.py -e php,asp,aspx,jsp,html,zip,jar -w "$1" -t "$2" -u "$3" | grep Target && tput sgr0 && ./lazyrecon.sh -r "$4" -r "$5" -r "$3"' _ "$dirsearchWordlist" "$dirsearchThreads" % "$domain" "$foldername"
 }
 
 aqua(){
@@ -198,6 +198,11 @@ nsrecords(){
                 done
                 sleep 1
 
+}
+
+# escape untrusted tool output before writing it into a html report
+html_escape(){
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"
 }
 
 report(){
@@ -260,7 +265,7 @@ echo '<div class="container single-post-container">
  <th>Url</th>
  </tr></thead><tbody>" >> ./$domain/$foldername/reports/$subdomain.html
 
-   cat ~/tools/dirsearch/reports/$subdomain/$dirsearchfile | while read nline; do
+   cat ~/tools/dirsearch/reports/$subdomain/$dirsearchfile | html_escape | while read nline; do
   status_code=$(echo "$nline" | awk '{print $1}')
   size=$(echo "$nline" | awk '{print $2}')
   url=$(echo "$nline" | awk '{print $3}')
@@ -301,7 +306,7 @@ httpssc=$(ls ./$domain/$foldername/aqua_out/screenshots/https__$scpath*  2>/dev/
 echo "<a href=\"../../../$httpssc\"><img/src=\"../../../$httpssc\"></a>" >> ./$domain/$foldername/reports/$subdomain.html
 echo "</div></div></pre>" >> ./$domain/$foldername/reports/$subdomain.html
 #echo "<h2>Dig Info</h2><pre>$(dig $subdomain)</pre>" >> ./$domain/$foldername/reports/$subdomain.html
-echo "<h2>Host Info</h2><pre>$(host $subdomain)</pre>" >> ./$domain/$foldername/reports/$subdomain.html
+echo "<h2>Host Info</h2><pre>$(host $subdomain | html_escape)</pre>" >> ./$domain/$foldername/reports/$subdomain.html
 echo "<h2>Response Headers</h2><pre>" >> ./$domain/$foldername/reports/$subdomain.html
 
 
@@ -310,8 +315,8 @@ echo "<h2>Response Headers</h2><pre>" >> ./$domain/$foldername/reports/$subdomai
 cat ./$domain/$foldername/aqua_out/parsedjson/$subdomain.headers | while read ln;do
 check=$(echo "$ln" | awk '{print $1}')
 
-[ "$check" = "name," ] && echo -n "$ln : " | sed 's/name, //g' >> ./$domain/$foldername/reports/$subdomain.html
-[ "$check" = "value," ] && echo " $ln" | sed 's/value, //g' >> ./$domain/$foldername/reports/$subdomain.html
+[ "$check" = "name," ] && echo -n "$ln : " | sed 's/name, //g' | html_escape >> ./$domain/$foldername/reports/$subdomain.html
+[ "$check" = "value," ] && echo " $ln" | sed 's/value, //g' | html_escape >> ./$domain/$foldername/reports/$subdomain.html
 
 done
 
@@ -320,7 +325,7 @@ done
 echo "</pre>" >> ./$domain/$foldername/reports/$subdomain.html
 echo "<h2>NMAP Results</h2>
 <pre>
-$(nmap -sV -T3 -Pn -p2075,2076,6443,3868,3366,8443,8080,9443,9091,3000,8000,5900,8081,6000,10000,8181,3306,5000,4000,8888,5432,15672,9999,161,4044,7077,4040,9000,8089,443,7447,7080,8880,8983,5673,7443,19000,19080 $subdomain  |  grep -E 'open|filtered|closed')
+$(nmap -sV -T3 -Pn -p2075,2076,6443,3868,3366,8443,8080,9443,9091,3000,8000,5900,8081,6000,10000,8181,3306,5000,4000,8888,5432,15672,9999,161,4044,7077,4040,9000,8089,443,7447,7080,8880,8983,5673,7443,19000,19080 $subdomain  |  grep -E 'open|filtered|closed' | html_escape)
 </pre>
 </div></article></div>
 </div></div></body></html>" >> ./$domain/$foldername/reports/$subdomain.html
@@ -393,7 +398,7 @@ done
 echo "</tbody></table>
 <div><h2>Possible NS Takeovers</h2></div>
 <pre>" >> ./$domain/$foldername/master_report.html
-cat ./$domain/$foldername/pos.txt >> ./$domain/$foldername/master_report.html
+cat ./$domain/$foldername/pos.txt | html_escape >> ./$domain/$foldername/master_report.html
 
 echo "</pre><div><h2>Wayback data</h2></div>" >> ./$domain/$foldername/master_report.html
 echo "<table><tbody>" >> ./$domain/$foldername/master_report.html
@@ -411,16 +416,16 @@ echo "<h2><a href='./aqua_out/aquatone_report.html'>View Aquatone Report</a></h2
 #cat ./$domain/$foldername/ipaddress.txt >> ./$domain/$foldername/master_report.html
 echo "<h2>Dig Info</h2>
 <pre>
-$(dig $domain)
+$(dig $domain | html_escape)
 </pre>" >> ./$domain/$foldername/master_report.html
 echo "<h2>Host Info</h2>
 <pre>
-$(host $domain)
+$(host $domain | html_escape)
 </pre>" >> ./$domain/$foldername/master_report.html
 
 echo "<h2>NMAP Results</h2>
 <pre>
-$(nmap -sV -T3 -Pn -p3868,3366,8443,8080,9443,9091,3000,8000,5900,8081,6000,10000,8181,3306,5000,4000,8888,5432,15672,9999,161,4044,7077,4040,9000,8089,443,7447,7080,8880,8983,5673,7443,19000,19080 $domain |  grep -E 'open|filtered|closed')
+$(nmap -sV -T3 -Pn -p3868,3366,8443,8080,9443,9091,3000,8000,5900,8081,6000,10000,8181,3306,5000,4000,8888,5432,15672,9999,161,4044,7077,4040,9000,8089,443,7447,7080,8880,8983,5673,7443,19000,19080 $domain |  grep -E 'open|filtered|closed' | html_escape)
 </pre>
 </div></article></div>
 </div></div></body></html>" >> ./$domain/$foldername/master_report.html
