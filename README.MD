@@ -100,11 +100,11 @@ git clone --depth 1 https://github.com/danielmiessler/SecLists.git
 
 Build massdns with `make -C massdns` on Linux, or `make -C massdns nolinux` on macOS.
 
-Remove wordlist entries that are not valid host names:
+Remove wordlist entries that are not valid host names (each part between dots must be 1 to 63 characters):
 
 ```
 cd ~/tools/SecLists/Discovery/DNS
-LC_ALL=C grep -E '^[A-Za-z0-9_-][A-Za-z0-9._-]*$' dns-Jhaddix.txt > clean-jhaddix-dns.txt
+LC_ALL=C grep -E '^[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*$' dns-Jhaddix.txt > clean-jhaddix-dns.txt
 ```
 
 **4. Python packages**

@@ -76,19 +76,19 @@ waybackrecon () {
 echo "Scraping wayback for data..."
 cat ./$domain/$foldername/urllist.txt | waybackurls > ./$domain/$foldername/wayback-data/waybackurls.txt
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | unfurl --unique keys > ./$domain/$foldername/wayback-data/paramlist.txt
-[ -s ./$domain/$foldername/wayback-data/paramlist.txt ] && echo "Wordlist saved to /$domain/$foldername/wayback-data/paramlist.txt"
+[ -s ./$domain/$foldername/wayback-data/paramlist.txt ] && echo "Wordlist saved to ./$domain/$foldername/wayback-data/paramlist.txt"
 
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.js(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jsurls.txt
-[ -s ./$domain/$foldername/wayback-data/jsurls.txt ] && echo "JS Urls saved to /$domain/$foldername/wayback-data/jsurls.txt"
+[ -s ./$domain/$foldername/wayback-data/jsurls.txt ] && echo "JS Urls saved to ./$domain/$foldername/wayback-data/jsurls.txt"
 
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.php(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/phpurls.txt
-[ -s ./$domain/$foldername/wayback-data/phpurls.txt ] && echo "PHP Urls saved to /$domain/$foldername/wayback-data/phpurls.txt"
+[ -s ./$domain/$foldername/wayback-data/phpurls.txt ] && echo "PHP Urls saved to ./$domain/$foldername/wayback-data/phpurls.txt"
 
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.aspx(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/aspxurls.txt
-[ -s ./$domain/$foldername/wayback-data/aspxurls.txt ] && echo "ASP Urls saved to /$domain/$foldername/wayback-data/aspxurls.txt"
+[ -s ./$domain/$foldername/wayback-data/aspxurls.txt ] && echo "ASP Urls saved to ./$domain/$foldername/wayback-data/aspxurls.txt"
 
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.jsp(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jspurls.txt
-[ -s ./$domain/$foldername/wayback-data/jspurls.txt ] && echo "JSP Urls saved to /$domain/$foldername/wayback-data/jspurls.txt"
+[ -s ./$domain/$foldername/wayback-data/jspurls.txt ] && echo "JSP Urls saved to ./$domain/$foldername/wayback-data/jspurls.txt"
 }
 
 
@@ -104,7 +104,14 @@ recon(){
 
   echo "${green}Recon started on $domain ${reset}"
   echo "Listing subdomains using sublister..."
-  python3 ~/tools/Sublist3r/sublist3r.py -d $domain -t 10 -v -o ./$domain/$foldername/$domain.txt > /dev/null
+  # Sublist3r's old code makes new Python print SyntaxWarnings, and its lookup sites
+  # sometimes crash; keep that out of the terminal, in a log, since the scan carries on
+  python3 -W ignore::SyntaxWarning ~/tools/Sublist3r/sublist3r.py -d $domain -t 10 -v -o ./$domain/$foldername/$domain.txt > /dev/null 2> ./$domain/$foldername/sublist3r-errors.log
+  if [ -s ./$domain/$foldername/sublist3r-errors.log ]; then
+    echo "${yellow}Some Sublist3r sources failed, the scan carries on. Details: ./$domain/$foldername/sublist3r-errors.log${reset}"
+  else
+    rm -f ./$domain/$foldername/sublist3r-errors.log
+  fi
   echo "Checking certspotter..."
   certspotter >> ./$domain/$foldername/$domain.txt
   nsrecords $domain
@@ -131,10 +138,13 @@ certspotter(){
 }
 
 # only let the target and its subdomains through, certificates and CNAMEs often name other people's hosts
+# keep valid host names that are the target or below it; massdns rejects the rest
+# (search engine and certificate results sometimes hold junk such as "none...yet")
 inscope(){
   awk -v d="$domain" 'BEGIN { d = tolower(d) }
     { h = tolower($1); sub(/\.$/, "", h) }
-    h !~ /^[a-z0-9._-]+$/ { next }
+    h !~ /^[a-z0-9._-]+$/ || h ~ /^\.|\.\./ || length(h) > 253 { next }
+    { n = split(h, label, "."); for (i = 1; i <= n; i++) if (length(label[i]) > 63) next }
     h == d || (length(h) > length(d) + 1 && substr(h, length(h) - length(d)) == "." d) { print h }'
 }
 
@@ -174,8 +184,8 @@ sort -u ./$domain/$foldername/responsive.txt | sed -e 's#^http://.*#&:80#' -e 's
 
 searchcrtsh(){
  ~/tools/massdns/scripts/ct.py $domain 2>/dev/null > ./$domain/$foldername/tmp.txt
- [ -s ./$domain/$foldername/tmp.txt ] && cat ./$domain/$foldername/tmp.txt | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S -w  ./$domain/$foldername/crtsh.txt
- cat ./$domain/$foldername/$domain.txt | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S -w  ./$domain/$foldername/domaintemp.txt
+ [ -s ./$domain/$foldername/tmp.txt ] && inscope < ./$domain/$foldername/tmp.txt | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S -w  ./$domain/$foldername/crtsh.txt
+ inscope < ./$domain/$foldername/$domain.txt | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S -w  ./$domain/$foldername/domaintemp.txt
 }
 
 mass(){
