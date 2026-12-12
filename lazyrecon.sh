@@ -14,6 +14,8 @@ dirsearchWordlist=~/tools/dirsearch/db/dicc.txt
 massdnsWordlist=~/tools/SecLists/Discovery/DNS/clean-jhaddix-dns.txt
 # leave empty to use the first Chrome or Chromium found on this machine
 chromiumPath=
+# Python environment for dirsearch and Sublist3r, turned on automatically if it exists
+venvPath=~/tools/venv
 ########################################
 # Happy Hunting
 ########################################
@@ -501,4 +503,6 @@ todate=$(date +"%Y-%m-%d")
 script="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 foldername=recon-$todate
 source ~/.bash_profile
+# after .bash_profile, so this python3 comes first on the PATH
+[ -f "$venvPath/bin/activate" ] && source "$venvPath/bin/activate"
 main $domain
