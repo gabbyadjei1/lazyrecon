@@ -118,7 +118,7 @@ source venv/bin/activate
 pip install -r dirsearch/requirements.txt -r Sublist3r/requirements.txt
 ```
 
-Use your own version in place of `python3.13` if it differs. Run `source ~/tools/venv/bin/activate` in each new terminal before starting LazyRecon.
+Use your own version in place of `python3.13` if it differs. LazyRecon turns this environment on by itself. If yours is somewhere else, change `venvPath` at the top of `lazyrecon.sh`.
 
 ### System Requirements
 - Recommended to run on vps with 1VCPU and 2GB ram.
