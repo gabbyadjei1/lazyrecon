@@ -7,12 +7,13 @@
 #
 #
 ########################################
-auquatoneThreads=5
+screenshotThreads=5
 subdomainThreads=10
 dirsearchThreads=50
 dirsearchWordlist=~/tools/dirsearch/db/dicc.txt
 massdnsWordlist=~/tools/SecLists/Discovery/DNS/clean-jhaddix-dns.txt
-chromiumPath=/snap/bin/chromium
+# leave empty to use the first Chrome or Chromium found on this machine
+chromiumPath=
 ########################################
 # Happy Hunting
 ########################################
@@ -45,6 +46,7 @@ while getopts ":d:e:r:" o; do
 	    IFS=","
 	    excluded+=($OPTARG)
 	    unset IFS
+	    set +f
             ;;
 
 		r)
@@ -63,9 +65,7 @@ fi
 
 discovery(){
 	hostalive $domain
-	cleandirsearch $domain
-	aqua $domain
-	cleanup $domain
+	screenshots
 	waybackrecon $domain
 	dirsearcher
 }
@@ -76,25 +76,19 @@ cat ./$domain/$foldername/urllist.txt | waybackurls > ./$domain/$foldername/wayb
 cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | unfurl --unique keys > ./$domain/$foldername/wayback-data/paramlist.txt
 [ -s ./$domain/$foldername/wayback-data/paramlist.txt ] && echo "Wordlist saved to /$domain/$foldername/wayback-data/paramlist.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.js(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jsurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.js(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jsurls.txt
 [ -s ./$domain/$foldername/wayback-data/jsurls.txt ] && echo "JS Urls saved to /$domain/$foldername/wayback-data/jsurls.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.php(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/phpurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.php(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/phpurls.txt
 [ -s ./$domain/$foldername/wayback-data/phpurls.txt ] && echo "PHP Urls saved to /$domain/$foldername/wayback-data/phpurls.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.aspx(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/aspxurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.aspx(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/aspxurls.txt
 [ -s ./$domain/$foldername/wayback-data/aspxurls.txt ] && echo "ASP Urls saved to /$domain/$foldername/wayback-data/aspxurls.txt"
 
-cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -P "\w+\.jsp(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jspurls.txt
+cat ./$domain/$foldername/wayback-data/waybackurls.txt  | sort -u | grep -E "\w+\.jsp(\?|$)" | sort -u > ./$domain/$foldername/wayback-data/jspurls.txt
 [ -s ./$domain/$foldername/wayback-data/jspurls.txt ] && echo "JSP Urls saved to /$domain/$foldername/wayback-data/jspurls.txt"
 }
 
-cleanup(){
-  cd ./$domain/$foldername/screenshots/
-  rename 's/_/-/g' -- *
-
-  cd $path
-}
 
 hostalive(){
 echo "Probing for live hosts..."
@@ -108,9 +102,9 @@ recon(){
 
   echo "${green}Recon started on $domain ${reset}"
   echo "Listing subdomains using sublister..."
-  python ~/tools/Sublist3r/sublist3r.py -d $domain -t 10 -v -o ./$domain/$foldername/$domain.txt > /dev/null
+  python3 ~/tools/Sublist3r/sublist3r.py -d $domain -t 10 -v -o ./$domain/$foldername/$domain.txt > /dev/null
   echo "Checking certspotter..."
-  curl -s "https://api.certspotter.com/v1/issuances?domain=$domain&include_subdomains=true&expand=dns_names" | jq '.[].dns_names[]' | sed 's/\"//g' | sed 's/\*\.//g' | sort -u | grep $domain >> ./$domain/$foldername/$domain.txt
+  certspotter >> ./$domain/$foldername/$domain.txt
   nsrecords $domain
   excludedomains
   echo "Starting discovery..."
@@ -119,33 +113,61 @@ recon(){
 
 }
 
+# read every page of results, an empty page marks the end
+certspotter(){
+  local after= page
+  while :; do
+    page=$(curl -s "https://api.certspotter.com/v1/issuances?domain=$domain&include_subdomains=true&expand=dns_names${after:+&after=$after}")
+    if ! jq -e 'type == "array"' <<< "$page" > /dev/null 2>&1; then
+      echo "${yellow}Certspotter stopped early (often its rate limit), some subdomains may be missing${reset}" >&2
+      return
+    fi
+    after=$(jq -r '.[-1].id // empty' <<< "$page")
+    [ -z "$after" ] && return
+    jq -r '.[].dns_names[]' <<< "$page" | sed 's/^\*\.//'
+  done
+}
+
+# only let the target and its subdomains through, certificates and CNAMEs often name other people's hosts
+inscope(){
+  awk -v d="$domain" 'BEGIN { d = tolower(d) }
+    { h = tolower($1); sub(/\.$/, "", h) }
+    h !~ /^[a-z0-9._-]+$/ { next }
+    h == d || (length(h) > length(d) + 1 && substr(h, length(h) - length(d)) == "." d) { print h }'
+}
+
 excludedomains(){
   # from @incredincomp with love <3
   # an empty pattern file line matches everything, so do nothing unless -e was used
   [ ${#excluded[@]} -eq 0 ] && return
   echo "Excluding domains set with -e..."
-  IFS=$'\n'
-  # prints the $excluded array to excluded.txt with newlines 
-  printf "%s\n" "${excluded[*]}" > ./$domain/$foldername/excluded.txt
-  # this form of grep takes two files, reads the input from the first file, finds in the second file and removes
-  grep -vFf ./$domain/$foldername/excluded.txt ./$domain/$foldername/alldomains.txt > ./$domain/$foldername/alldomains2.txt
+  printf "%s\n" "${excluded[@]}" | tr 'A-Z' 'a-z' > ./$domain/$foldername/excluded.txt
+  # dev.domain.com removes only that host, *.dev.domain.com removes everything below it
+  awk 'FILENAME == ARGV[1] { if (substr($0, 1, 2) == "*.") below[substr($0, 2)]; else exact[$0]; next }
+    $0 in exact { next }
+    { for (b in below) if (length($0) > length(b) && substr($0, length($0) - length(b) + 1) == b) next; print }' \
+    ./$domain/$foldername/excluded.txt ./$domain/$foldername/alldomains.txt > ./$domain/$foldername/alldomains2.txt
   mv ./$domain/$foldername/alldomains2.txt ./$domain/$foldername/alldomains.txt
-  #rm ./$domain/$foldername/excluded.txt # uncomment to remove excluded.txt, I left for testing purposes
   echo "Subdomains that have been excluded from discovery:"
   printf "%s\n" "${excluded[@]}"
-  unset IFS
 }
 
 dirsearcher(){
 
 echo "Starting dirsearch..."
 # values are passed as arguments, never pasted into the sh -c string
-cat ./$domain/$foldername/urllist.txt | xargs -P$subdomainThreads -I % sh -c 'python3 ~/tools/dirsearch/dirsearch.py -e php,asp,aspx,jsp,html,zip,jar -w "$1" -t "$2" -u "$3" | grep Target && tput sgr0 && ./lazyrecon.sh -r "$4" -r "$5" -r "$3"' _ "$dirsearchWordlist" "$dirsearchThreads" % "$domain" "$foldername"
+# -o sets the report path, so it does not depend on where each dirsearch version saves by default
+cat ./$domain/$foldername/urllist.txt | xargs -P$subdomainThreads -I % sh -c 'python3 ~/tools/dirsearch/dirsearch.py -e php,asp,aspx,jsp,html,zip,jar -w "$1" -t "$2" -u "$3" -o "$6/${3#*://}.txt" > /dev/null; "$7" -r "$4" -r "$5" -r "$3"' _ "$dirsearchWordlist" "$dirsearchThreads" % "$domain" "$foldername" "$(pwd)/$domain/$foldername/dirsearch" "$script"
 }
 
-aqua(){
-echo "Starting aquatone scan..."
-cat ./$domain/$foldername/urllist.txt | aquatone -chrome-path $chromiumPath -out ./$domain/$foldername/aqua_out -threads $auquatoneThreads -silent
+screenshots(){
+echo "Taking screenshots with gowitness..."
+local browser= c
+for c in "$chromiumPath" /snap/bin/chromium "$(command -v chromium)" "$(command -v chromium-browser)" "$(command -v google-chrome)" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" /Applications/Chromium.app/Contents/MacOS/Chromium; do
+  [ -x "$c" ] && browser=$c && break
+done
+# the port is spelled out because gowitness tries both 80 and 443 for urls without one
+sort -u ./$domain/$foldername/responsive.txt | sed -e 's#^http://.*#&:80#' -e 's#^https://.*#&:443#' | gowitness scan file -f - -t $screenshotThreads ${browser:+--chrome-path "$browser"} --screenshot-path ./$domain/$foldername/screenshots --skip-html --skip-network-logs --write-jsonl --write-jsonl-file ./$domain/$foldername/gowitness.jsonl > /dev/null
 }
 
 searchcrtsh(){
@@ -155,7 +177,11 @@ searchcrtsh(){
 }
 
 mass(){
- ~/tools/massdns/scripts/subbrute.py $massdnsWordlist $domain | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S | grep -v 142.54.173.92 > ./$domain/$foldername/mass.txt
+ ~/tools/massdns/scripts/subbrute.py "$massdnsWordlist" $domain | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S | grep -v 142.54.173.92 > ./$domain/$foldername/mass.txt
+}
+# answers returned for names that should not exist
+wildcards(){
+  for i in 1 2 3 4 5; do dig +short "lazyrecon-$RANDOM$RANDOM$i.$domain" A; done | sort -u
 }
 nsrecords(){
                 echo "Checking http://crt.sh"
@@ -167,17 +193,11 @@ nsrecords(){
                 echo "Looking into CNAME Records..."
 
 
-                cat ./$domain/$foldername/mass.txt >> ./$domain/$foldername/temp.txt
-                cat ./$domain/$foldername/domaintemp.txt >> ./$domain/$foldername/temp.txt
-                cat ./$domain/$foldername/crtsh.txt >> ./$domain/$foldername/temp.txt
-
-
-                cat ./$domain/$foldername/temp.txt | awk '{print $3}' | sort -u | while read line; do
-                wildcard=$(cat ./$domain/$foldername/temp.txt | grep -m 1 $line)
-                echo "$wildcard" >> ./$domain/$foldername/cleantemp.txt
-                done
-
-
+                # drop bruteforced names that only exist because of a wildcard record, hosts that just share an ip are kept
+                wildcards > ./$domain/$foldername/wildcards.txt
+                awk 'FILENAME == ARGV[1] { w[$0]; next } !($3 in w)' ./$domain/$foldername/wildcards.txt ./$domain/$foldername/mass.txt > ./$domain/$foldername/temp.txt
+                cat ./$domain/$foldername/domaintemp.txt ./$domain/$foldername/crtsh.txt >> ./$domain/$foldername/temp.txt
+                sort -u ./$domain/$foldername/temp.txt > ./$domain/$foldername/cleantemp.txt
 
                 cat ./$domain/$foldername/cleantemp.txt | grep CNAME >> ./$domain/$foldername/cnames.txt
                 cat ./$domain/$foldername/cnames.txt | sort -u | while read line; do
@@ -191,12 +211,7 @@ nsrecords(){
                 fi
                 done
                 sleep 1
-                cat ./$domain/$foldername/$domain.txt > ./$domain/$foldername/alldomains.txt
-                cat ./$domain/$foldername/cleantemp.txt | awk  '{print $1}' | while read line; do
-                x="$line"
-                echo "${x%?}" >> ./$domain/$foldername/alldomains.txt
-                done
-                sleep 1
+                cat ./$domain/$foldername/$domain.txt ./$domain/$foldername/cleantemp.txt | inscope | sort -u > ./$domain/$foldername/alldomains.txt
 
 }
 
@@ -205,12 +220,16 @@ html_escape(){
   sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"
 }
 
+# link to the screenshot gowitness saved for a url
+screenshot_link(){
+  local file
+  file=$(jq -r --arg u "$1" 'select(.url == $u) | .file_name // empty' ./$domain/$foldername/gowitness.jsonl 2>/dev/null | head -1 | html_escape)
+  [ -n "$file" ] && echo "<a href=\"../screenshots/$file\"><img src=\"../screenshots/$file\"></a>"
+}
+
 report(){
   subdomain=$(echo $subd | sed 's/\http\:\/\///g' |  sed 's/\https\:\/\///g')
   echo "${yellow}	[+] Generating report for $subdomain"
-
-   cat ./$domain/$foldername/aqua_out/aquatone_session.json | jq --arg v "$subd" -r '.pages[$v].headers[] | keys[] as $k | "\($k), \(.[$k])"' | grep -v "decreasesSecurity\|increasesSecurity" >> ./$domain/$foldername/aqua_out/parsedjson/$subdomain.headers
-  dirsearchfile=$(ls ~/tools/dirsearch/reports/$subdomain/ | grep -v old)
 
   touch ./$domain/$foldername/reports/$subdomain.html
   echo '<html><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
@@ -265,11 +284,11 @@ echo '<div class="container single-post-container">
  <th>Url</th>
  </tr></thead><tbody>" >> ./$domain/$foldername/reports/$subdomain.html
 
-   cat ~/tools/dirsearch/reports/$subdomain/$dirsearchfile | html_escape | while read nline; do
+   grep -v '^#' ./$domain/$foldername/dirsearch/$subdomain.txt 2>/dev/null | html_escape | while read nline; do
   status_code=$(echo "$nline" | awk '{print $1}')
   size=$(echo "$nline" | awk '{print $2}')
   url=$(echo "$nline" | awk '{print $3}')
-  path=${url#*[0-9]/}
+  path=${url#*://*/}
  echo "<tr>" >> ./$domain/$foldername/reports/$subdomain.html
  if [[ "$status_code" == *20[012345678]* ]]; then
     echo "<td class='status jackpot'>$status_code</td><td class='status jackpot'>$size</td><td><a class='status jackpot' href='$url'>/$path</a></td>" >> ./$domain/$foldername/reports/$subdomain.html
@@ -296,32 +315,17 @@ echo '</article><article class="post-container-right" itemscope="" itemtype="htt
 echo '<div class="row">
 <div class="column">
 Port 80' >> ./$domain/$foldername/reports/$subdomain.html
-scpath=$(echo "$subdomain" | sed 's/\./_/g')
-httpsc=$(ls ./$domain/$foldername/aqua_out/screenshots/http__$scpath*  2>/dev/null)
-echo "<a href=\"../../../$httpsc\"><img/src=\"../../../$httpsc\"></a> " >> ./$domain/$foldername/reports/$subdomain.html
+screenshot_link "http://$subdomain:80" >> ./$domain/$foldername/reports/$subdomain.html
 echo '</div>
   <div class="column">
 Port 443' >> ./$domain/$foldername/reports/$subdomain.html
-httpssc=$(ls ./$domain/$foldername/aqua_out/screenshots/https__$scpath*  2>/dev/null)
-echo "<a href=\"../../../$httpssc\"><img/src=\"../../../$httpssc\"></a>" >> ./$domain/$foldername/reports/$subdomain.html
+screenshot_link "https://$subdomain:443" >> ./$domain/$foldername/reports/$subdomain.html
 echo "</div></div></pre>" >> ./$domain/$foldername/reports/$subdomain.html
 #echo "<h2>Dig Info</h2><pre>$(dig $subdomain)</pre>" >> ./$domain/$foldername/reports/$subdomain.html
 echo "<h2>Host Info</h2><pre>$(host $subdomain | html_escape)</pre>" >> ./$domain/$foldername/reports/$subdomain.html
 echo "<h2>Response Headers</h2><pre>" >> ./$domain/$foldername/reports/$subdomain.html
 
-
-
-
-cat ./$domain/$foldername/aqua_out/parsedjson/$subdomain.headers | while read ln;do
-check=$(echo "$ln" | awk '{print $1}')
-
-[ "$check" = "name," ] && echo -n "$ln : " | sed 's/name, //g' | html_escape >> ./$domain/$foldername/reports/$subdomain.html
-[ "$check" = "value," ] && echo " $ln" | sed 's/value, //g' | html_escape >> ./$domain/$foldername/reports/$subdomain.html
-
-done
-
-
-
+jq -r --arg h "$subdomain" 'select(.url == "http://" + $h + ":80" or .url == "https://" + $h + ":443") | .url, (.headers[]? | "\(.key) : \(.value)"), ""' ./$domain/$foldername/gowitness.jsonl 2>/dev/null | html_escape >> ./$domain/$foldername/reports/$subdomain.html
 echo "</pre>" >> ./$domain/$foldername/reports/$subdomain.html
 echo "<h2>NMAP Results</h2>
 <pre>
@@ -389,10 +393,9 @@ echo '<div class="container single-post-container">
 
 
 cat ./$domain/$foldername/urllist.txt |  sed 's/\http\:\/\///g' |  sed 's/\https\:\/\///g'  | while read nline; do
-diresults=$(ls ~/tools/dirsearch/reports/$nline/ | grep -v old)
 echo "<tr>
  <td><a href='./reports/$nline.html'>$nline</a></td>
- <td>$(wc -l ~/tools/dirsearch/reports/$nline/$diresults | awk '{print $1}')</td>
+ <td>$(grep -v '^#' ./$domain/$foldername/dirsearch/$nline.txt 2>/dev/null | wc -l)</td>
  </tr>" >> ./$domain/$foldername/master_report.html
 done
 echo "</tbody></table>
@@ -406,13 +409,14 @@ echo "<table><tbody>" >> ./$domain/$foldername/master_report.html
 [ -s ./$domain/$foldername/wayback-data/jsurls.txt ] && echo "<tr><td><a href='./wayback-data/jsurls.txt'>Javscript files</a></td></tr>" >> ./$domain/$foldername/master_report.html
 [ -s ./$domain/$foldername/wayback-data/phpurls.txt ] && echo "<tr><td><a href='./wayback-data/phpurls.txt'>PHP Urls</a></td></tr>" >> ./$domain/$foldername/master_report.html
 [ -s ./$domain/$foldername/wayback-data/aspxurls.txt ] && echo "<tr><td><a href='./wayback-data/aspxurls.txt'>ASP Urls</a></td></tr>" >> ./$domain/$foldername/master_report.html
+[ -s ./$domain/$foldername/wayback-data/jspurls.txt ] && echo "<tr><td><a href='./wayback-data/jspurls.txt'>JSP Urls</a></td></tr>" >> ./$domain/$foldername/master_report.html
 echo "</tbody></table></div>" >> ./$domain/$foldername/master_report.html
 
 echo '</article><article class="post-container-right" itemscope="" itemtype="http://schema.org/BlogPosting">
 <header class="post-header">
 </header>
 <div class="post-content clearfix" itemprop="articleBody">' >> ./$domain/$foldername/master_report.html
-echo "<h2><a href='./aqua_out/aquatone_report.html'>View Aquatone Report</a></h2>" >> ./$domain/$foldername/master_report.html
+echo "<h2><a href='./screenshots/'>View screenshots</a></h2>" >> ./$domain/$foldername/master_report.html
 #cat ./$domain/$foldername/ipaddress.txt >> ./$domain/$foldername/master_report.html
 echo "<h2>Dig Info</h2>
 <pre>
@@ -443,27 +447,15 @@ logo(){
 \____/\_/ \|\____//_/   \_/\_\\\____\\\____/\____/\_/  \\|
 ${reset}                                                      "
 }
-cleandirsearch(){
-	cat ./$domain/$foldername/urllist.txt | sed 's/\http\:\/\///g' |  sed 's/\https\:\/\///g' | sort -u | while read line; do
-  [ -d ~/tools/dirsearch/reports/$line/ ] && ls ~/tools/dirsearch/reports/$line/ | grep -v old | while read i; do
-  mv ~/tools/dirsearch/reports/$line/$i ~/tools/dirsearch/reports/$line/$i.old
-  done
-  done
-  }
 cleantemp(){
-
-    rm ./$domain/$foldername/temp.txt
-  	rm ./$domain/$foldername/tmp.txt
-    rm ./$domain/$foldername/domaintemp.txt
-    rm ./$domain/$foldername/cleantemp.txt
-
+  rm -f ./$domain/$foldername/temp.txt ./$domain/$foldername/tmp.txt ./$domain/$foldername/domaintemp.txt ./$domain/$foldername/cleantemp.txt
 }
 main(){
 if [ -z "${domain}" ]; then
 domain=${subreport[1]}
 foldername=${subreport[2]}
 subd=${subreport[3]}
-report $domain $subdomain $foldername $subd; exit 1;
+report; exit
 fi
   clear
   logo
@@ -474,9 +466,12 @@ fi
     mkdir ./$domain
   fi
 
+  # give every run its own folder, so a second run on the same day does not mix with the first
+  n=2
+  while [ -e ./$domain/$foldername ]; do foldername=recon-$todate-$n; n=$((n + 1)); done
+
   mkdir ./$domain/$foldername
-  mkdir ./$domain/$foldername/aqua_out
-  mkdir ./$domain/$foldername/aqua_out/parsedjson
+  mkdir ./$domain/$foldername/dirsearch/
   mkdir ./$domain/$foldername/reports/
   mkdir ./$domain/$foldername/wayback-data/
   mkdir ./$domain/$foldername/screenshots/
@@ -503,7 +498,7 @@ fi
   tput sgr0
 }
 todate=$(date +"%Y-%m-%d")
-path=$(pwd)
+script="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 foldername=recon-$todate
 source ~/.bash_profile
 main $domain

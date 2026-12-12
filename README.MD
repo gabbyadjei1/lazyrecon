@@ -15,6 +15,10 @@ To exclude particular subdomains:
 
 `./lazyrecon.sh -d domain.com -e excluded.domain.com,other.domain.com`
 
+Each entry excludes exactly that host. To exclude everything below a host as well, add a quoted wildcard:
+
+`./lazyrecon.sh -d domain.com -e 'excluded.domain.com,*.excluded.domain.com'`
+
 # About
 
 LazyRecon is a script written in Bash, it is intended to automate some tedious tasks of reconnaissance and information gathering.
@@ -58,7 +62,10 @@ This tool allows you to gather some information that should help you identify wh
 
 # Installation & Requirements
 - Download the install script from https://github.com/nahamsec/bbht.
-- Go version 1.10 or later.
+- A current version of Go.
+- [gowitness](https://github.com/sensepost/gowitness) version 3 for screenshots (replaces Aquatone, which is archived), and Chrome or Chromium.
+- dirsearch 0.4.3 or later.
+- `jq`, `dig`, `host` and `nmap`.
 
 ### System Requirements
 - Recommended to run on vps with 1VCPU and 2GB ram.
