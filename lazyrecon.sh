@@ -177,7 +177,7 @@ searchcrtsh(){
 }
 
 mass(){
- ~/tools/massdns/scripts/subbrute.py "$massdnsWordlist" $domain | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S | grep -v 142.54.173.92 > ./$domain/$foldername/mass.txt
+ ~/tools/massdns/scripts/subbrute.py $domain "$massdnsWordlist" | ~/tools/massdns/bin/massdns -r ~/tools/massdns/lists/resolvers.txt -t A -q -o S | grep -v 142.54.173.92 > ./$domain/$foldername/mass.txt
 }
 # answers returned for names that should not exist
 wildcards(){
